@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Satu Piring Satu Buah - Game Edukasi PAUD</title>
+    <!-- Memuat Tailwind CSS untuk tata letak responsif -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Memuat Tone.js untuk efek suara ceria tanpa file eksternal -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Memuat Google Font Fredoka yang ramah anak -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        /* Pengaturan dasar font dan mencegah seleksi teks saat anak menyentuh layar */
+        body {
+            font-family: 'Fredoka', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+            overflow-x: hidden;
+            background: linear-gradient(135deg, #E0F7FA 0%, #FFF9C4 50%, #FCE4EC 100%);
+        }
+
+        /* Animasi melayang lembut untuk buah di keranjang */
+        @keyframes float {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
+        }
+        .apple-idle {
+            animation: float 2.5s ease-in-out infinite;
+        }
+
+        /* Animasi memantul saat buah masuk ke piring */
+        @keyframes popIn {
+            0% { transform: scale(0.3); opacity: 0; }
+            60% { transform: scale(1.25); opacity: 1; }
+            80% { transform: scale(0.95); }
+            100% { transform: scale(1); }
+        }
+        .pop-in {
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* Animasi bergoyang saat piring sudah terisi (menolak apel kedua) */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-10px) rotate(-3deg); }
+            40%, 80% { transform: translateX(10px) rotate(3deg); }
+        }
+        .shake-plate {
+            animation: shake 0.45s ease-in-out;
+        }
+
+        /* Animasi sorotan piring saat buah diarahkan ke atasnya */
+        .plate-highlight {
+            transform: scale(1.08);
+            box-shadow: 0 0 0 6px #4ADE80, 0 15px 25px -5px rgba(0, 0, 0, 0.15);
+            background-color: #F0FDF4 !important;
+        }
+
+        /* Gaya elemen buah yang sedang ditarik (drag) */
+        .dragging-clone {
+            position: fixed;
+            pointer-events: none;
+            z-index: 9999;
+            transform: translate(-50%, -50%) scale(1.25);
+            filter: drop-shadow(0 12px 12px rgba(0,0,0,0.25));
+            transition: transform 0.05s ease-out;
+        }
+
+        /* Animasi bintang dan konfeti visual */
+        @keyframes starBurst {
+            0% { transform: translate(-50%, -50%) scale(0) rotate(0deg); opacity: 1; }
+            80% { opacity: 1; }
+            100% { transform: translate(var(--tx), var(--ty)) scale(1.4) rotate(180deg); opacity: 0; }
+        }
+        .star-particle {
+            position: fixed;
+            pointer-events: none;
+            z-index: 9998;
+            animation: starBurst 0.9s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between p-3 sm:p-6">
+
+    <!-- HEADER: Instruksi Visual Tanpa Teks Rumit -->
+    <header class="w-full max-w-4xl mx-auto bg-white/90 backdrop-blur-sm rounded-3xl p-3 sm:p-4 shadow-lg border-4 border-amber-300 flex items-center justify-between gap-2">
+        <!-- Indikator Visual 1 Apel = 1 Piring -->
+        <div class="flex items-center gap-2 sm:gap-4 bg-amber-100 px-4 py-2 rounded-2xl border-2 border-amber-300">
+            <span class="text-3xl sm:text-4xl" role="img" aria-label="Apel">🍎</span>
+            <span class="text-2xl sm:text-3xl font-bold text-amber-600">➔</span>
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-white border-4 border-sky-400 flex items-center justify-center shadow-inner">
+                <span class="text-xl sm:text-2xl">🍎</span>
+            </div>
+            <span class="hidden md:inline-block text-xl font-bold text-amber-800 ml-2">1 Piring = 1 Buah</span>
+        </div>
+
+        <!-- Indikator Bintang Skor (4 Bintang untuk 4 Piring) -->
+        <div id="star-scoreboard" class="flex items-center gap-1 sm:gap-2 bg-sky-100 px-3 sm:px-5 py-2 rounded-2xl border-2 border-sky-300">
+            <span class="star-slot text-2xl sm:text-4xl opacity-30 transition-all duration-300">⭐</span>
+            <span class="star-slot text-2xl sm:text-4xl opacity-30 transition-all duration-300">⭐</span>
+            <span class="star-slot text-2xl sm:text-4xl opacity-30 transition-all duration-300">⭐</span>
+            <span class="star-slot text-2xl sm:text-4xl opacity-30 transition-all duration-300">⭐</span>
+        </div>
+
+        <!-- Tombol Ulangi / Reset Besar -->
+        <button id="btn-reset" onclick="resetGame()" aria-label="Ulangi Permainan"
+            class="bg-rose-500 hover:bg-rose-600 active:scale-95 text-white p-3 sm:px-5 sm:py-3 rounded-2xl shadow-md border-b-4 border-rose-700 flex items-center gap-2 transition-all cursor-pointer">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 sm:h-8 sm:w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+        </button>
+    </header>
+
+    <!-- AREA UTAMA: 4 Anak dan 4 Piring (Target Drop) -->
+    <main class="w-full max-w-5xl mx-auto my-auto py-4">
+        <div id="plates-container" class="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
+            <!-- Kartu Anak & Piring akan dirender oleh JavaScript -->
+        </div>
+    </main>
+
+    <!-- AREA BAWAH: Keranjang Apel (Sumber Drag) -->
+    <footer class="w-full max-w-4xl mx-auto">
+        <div class="bg-amber-800/15 backdrop-blur-sm rounded-3xl p-4 sm:p-5 border-4 border-dashed border-amber-500/60 relative">
+            <!-- Ikon Tangan Petunjuk Geser ke Atas -->
+            <div class="absolute -top-5 left-1/2 transform -translate-x-1/2 bg-amber-400 text-amber-950 px-4 py-1 rounded-full shadow-md border-2 border-white flex items-center gap-1 font-bold text-sm sm:text-base">
+                <span>👆</span>
+                <span>⬆️</span>
+                <span>🍎</span>
+            </div>
+
+            <!-- Wadah 4 Buah Apel -->
+            <div id="basket-container" class="flex justify-around items-center min-h-[90px] sm:min-h-[110px] gap-2">
+                <!-- 4 Apel akan dirender oleh JavaScript -->
+            </div>
+        </div>
+    </footer>
+
+    <!-- MODAL KEMENANGAN (Aplaus & Bintang Besar) -->
+    <div id="win-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-[2.5rem] p-6 sm:p-10 max-w-md w-full text-center shadow-2xl border-8 border-yellow-400 transform scale-95 transition-transform">
+            <div class="text-6xl sm:text-7xl mb-3 animate-bounce">👏🎉🌟</div>
+            <h2 class="text-3xl sm:text-4xl font-bold text-emerald-600 mb-2">HEBAT!</h2>
+            <p class="text-lg sm:text-xl text-gray-600 font-semibold mb-6">1 Anak = 1 Piring = 1 Apel</p>
+            
+            <!-- Ringkasan Visual 4 Anak Senang -->
+            <div class="flex justify-center gap-3 text-4xl sm:text-5xl mb-8 bg-emerald-50 py-4 rounded-3xl border-2 border-emerald-200">
+                <span>👧🏽🍎</span>
+                <span>👦🏽🍎</span>
+                <span>👧🏻🍎</span>
+                <span>👦🏻🍎</span>
+            </div>
+
+            <button onclick="resetGame()" 
+                class="w-full bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white text-2xl sm:text-3xl font-bold py-4 px-8 rounded-3xl shadow-lg border-b-8 border-emerald-700 flex items-center justify-center gap-3 transition-all cursor-pointer">
+                <span>▶️</span>
+                <span>MAIN LAGI</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * KONFIGURASI DATA ANAK & STATUS PERMAINAN
+         * Menggunakan karakter anak Indonesia dengan warna piring berbeda
+         */
+        const childrenData = [
+            { id: 0, name: "Sari", avatar: "👧🏽", happyAvatar: "😄", borderColor: "border-rose-400", bgColor: "bg-rose-50", plateRing: "border-rose-300" },
+            { id: 1, name: "Budi", avatar: "👦🏽", happyAvatar: "😁", borderColor: "border-sky-400", bgColor: "bg-sky-50", plateRing: "border-sky-300" },
+            { id: 2, name: "Ani",  avatar: "👧🏻", happyAvatar: "🥳", borderColor: "border-amber-400", bgColor: "bg-amber-50", plateRing: "border-amber-300" },
+            { id: 3, name: "Edo",  avatar: "👦🏻", happyAvatar: "🤩", borderColor: "border-purple-400", bgColor: "bg-purple-50", plateRing: "border-purple-300" }
+        ];
+
+        // State permainan
+        let filledPlates = [false, false, false, false];
+        let usedApples = [false, false, false, false];
+        let activeDragAppleIndex = null;
+        let dragClone = null;
+        let audioInitialized = false;
+
+        /**
+         * INISIALISASI AUDIO DENGAN TONE.JS
+         * Menghasilkan efek suara ceria tanpa bergantung pada file MP3 eksternal
+         */
+        async function initAudio() {
+            if (!audioInitialized && typeof Tone !== 'undefined') {
+                try {
+                    await Tone.start();
+                    audioInitialized = true;
+                } catch (e) {
+                    console.warn("Audio belum aktif:", e);
+                }
+            }
+        }
+
+        function playSound(type) {
+            if (!audioInitialized || typeof Tone === 'undefined') return;
+            try {
+                const synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                const now = Tone.now();
+                if (type === 'pickup') {
+                    synth.triggerAttackRelease("C5", "16n", now);
+                } else if (type === 'success') {
+                    // Nada arpeggio ceria saat apel masuk ke piring kosong
+                    synth.triggerAttackRelease("C5", "16n", now);
+                    synth.triggerAttackRelease("E5", "16n", now + 0.08);
+                    synth.triggerAttackRelease("G5", "8n", now + 0.16);
+                } else if (type === 'error') {
+                    // Nada rendah lembut jika piring sudah penuh (mengajarkan batas 1:1)
+                    synth.triggerAttackRelease("E3", "16n", now);
+                    synth.triggerAttackRelease("C3", "8n", now + 0.1);
+                } else if (type === 'win') {
+                    // Melodi kemenangan & aplaus
+                    synth.triggerAttackRelease(["C5", "E5", "G5"], "8n", now);
+                    synth.triggerAttackRelease(["D5", "F5", "A5"], "8n", now + 0.15);
+                    synth.triggerAttackRelease(["E5", "G5", "B5"], "8n", now + 0.30);
+                    synth.triggerAttackRelease(["C5", "E5", "G5", "C6"], "2n", now + 0.45);
+                }
+            } catch (e) {
+                console.warn("Gagal memutar suara:", e);
+            }
+        }
+
+        /**
+         * MERENDER TAMPILAN PIRING & KERANJANG APEL
+         */
+        function renderGame() {
+            const platesContainer = document.getElementById('plates-container');
+            const basketContainer = document.getElementById('basket-container');
+            
+            platesContainer.innerHTML = '';
+            basketContainer.innerHTML = '';
+
+            // 1. Render 4 Kartu Anak & Piring
+            childrenData.forEach((child, index) => {
+                const isFilled = filledPlates[index];
+                const card = document.createElement('div');
+                card.id = `plate-card-${index}`;
+                card.dataset.plateIndex = index;
+                card.className = `plate-drop-zone ${child.bgColor} rounded-3xl p-3 sm:p-5 border-4 ${child.borderColor} shadow-md flex flex-col items-center justify-between transition-all duration-200`;
+
+                card.innerHTML = `
+                    <!-- Avatar Anak & Nama -->
+                    <div class="flex flex-col items-center mb-2 sm:mb-3">
+                        <div class="text-5xl sm:text-6xl mb-1 transition-transform duration-300 ${isFilled ? 'scale-110' : ''}">
+                            ${child.avatar}
+                        </div>
+                        <div class="flex items-center gap-1 bg-white px-3 py-0.5 rounded-full shadow-sm border border-gray-200">
+                            <span class="font-bold text-gray-700 text-base sm:text-lg">${child.name}</span>
+                            ${isFilled ? `<span class="text-lg">${child.happyAvatar}</span>` : ''}
+                        </div>
+                    </div>
+
+                    <!-- Piring Putih (Target Drop) -->
+                    <div class="w-28 h-28 sm:w-36 sm:h-36 rounded-full bg-white border-8 ${child.plateRing} shadow-inner flex items-center justify-center relative">
+                        <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-2 border-dashed border-gray-200 flex items-center justify-center">
+                            ${isFilled 
+                                ? `<span class="text-5xl sm:text-6xl pop-in drop-shadow-md" role="img" aria-label="Apel di piring">🍎</span>` 
+                                : `<span class="text-gray-300 text-3xl sm:text-4xl font-bold">1</span>`
+                            }
+                        </div>
+                        ${isFilled ? `<span class="absolute -top-2 -right-2 bg-emerald-500 text-white w-8 h-8 rounded-full flex items-center justify-center font-bold shadow border-2 border-white">✓</span>` : ''}
+                    </div>
+                `;
+                platesContainer.appendChild(card);
+            });
+
+            // 2. Render 4 Apel di Keranjang Bawah
+            usedApples.forEach((isUsed, index) => {
+                const slot = document.createElement('div');
+                slot.className = "w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/60 border-2 border-amber-300/80 flex items-center justify-center shadow-inner";
+                
+                if (!isUsed) {
+                    const appleBtn = document.createElement('div');
+                    appleBtn.id = `apple-source-${index}`;
+                    appleBtn.dataset.appleIndex = index;
+                    appleBtn.className = "apple-draggable apple-idle text-5xl sm:text-6xl cursor-grab active:cursor-grabbing p-2 transform hover:scale-110 transition-transform";
+                    appleBtn.style.animationDelay = `${index * 0.3}s`;
+                    appleBtn.innerHTML = "🍎";
+                    
+                    // Pasang event listener Pointer (mendukung Mouse & Layar Sentuh sekaligus)
+                    appleBtn.addEventListener('pointerdown', (e) => startDrag(e, index));
+                    slot.appendChild(appleBtn);
+                } else {
+                    // Tanda bayangan bahwa apel sudah dipindahkan
+                    slot.innerHTML = `<span class="text-3xl opacity-20">🍎</span>`;
+                }
+                basketContainer.appendChild(slot);
+            });
+
+            updateScoreboard();
+        }
+
+        /**
+         * MEMULAI DRAG (SENTUH / KLIK)
+         */
+        function startDrag(e, appleIndex) {
+            e.preventDefault();
+            initAudio();
+            if (usedApples[appleIndex]) return;
+
+            playSound('pickup');
+            activeDragAppleIndex = appleIndex;
+
+            const sourceEl = document.getElementById(`apple-source-${appleIndex}`);
+            if (sourceEl) sourceEl.style.opacity = '0.3';
+
+            // Buat kloningan apel yang mengikuti jari/kursor
+            dragClone = document.createElement('div');
+            dragClone.className = 'dragging-clone text-6xl sm:text-7xl';
+            dragClone.innerHTML = '🍎';
+            dragClone.style.left = `${e.clientX}px`;
+            dragClone.style.top = `${e.clientY}px`;
+            document.body.appendChild(dragClone);
+
+            window.addEventListener('pointermove', onDragMove);
+            window.addEventListener('pointerup', onDragEnd);
+            window.addEventListener('pointercancel', onDragEnd);
+        }
+
+        /**
+         * MENGGERAKKAN APEL MENGIKUTI JARI/KURSOR
+         */
+        function onDragMove(e) {
+            if (!dragClone) return;
+            dragClone.style.left = `${e.clientX}px`;
+            dragClone.style.top = `${e.clientY}px`;
+
+            // Deteksi sorotan piring di bawah jari
+            document.querySelectorAll('.plate-drop-zone').forEach(plate => {
+                const rect = plate.getBoundingClientRect();
+                const isOver = (
+                    e.clientX >= rect.left &&
+                    e.clientX <= rect.right &&
+                    e.clientY >= rect.top &&
+                    e.clientY <= rect.bottom
+                );
+                if (isOver) {
+                    plate.classList.add('plate-highlight');
+                } else {
+                    plate.classList.remove('plate-highlight');
+                }
+            });
+        }
+
+        /**
+         * MELEPASKAN APEL DI ATAS PIRING
+         */
+        function onDragEnd(e) {
+            window.removeEventListener('pointermove', onDragMove);
+            window.removeEventListener('pointerup', onDragEnd);
+            window.removeEventListener('pointercancel', onDragEnd);
+
+            if (dragClone) {
+                dragClone.remove();
+                dragClone = null;
+            }
+
+            // Hapus sorotan semua piring
+            let targetPlateIndex = null;
+            document.querySelectorAll('.plate-drop-zone').forEach(plate => {
+                plate.classList.remove('plate-highlight');
+                const rect = plate.getBoundingClientRect();
+                if (
+                    e.clientX >= rect.left &&
+                    e.clientX <= rect.right &&
+                    e.clientY >= rect.top &&
+                    e.clientY <= rect.bottom
+                ) {
+                    targetPlateIndex = parseInt(plate.dataset.plateIndex, 10);
+                }
+            });
+
+            if (targetPlateIndex !== null && activeDragAppleIndex !== null) {
+                handleDropOnPlate(targetPlateIndex, activeDragAppleIndex, e.clientX, e.clientY);
+            } else if (activeDragAppleIndex !== null) {
+                // Kembalikan tampilan apel ke keranjang jika dilepas di luar piring
+                const sourceEl = document.getElementById(`apple-source-${activeDragAppleIndex}`);
+                if (sourceEl) sourceEl.style.opacity = '1';
+            }
+
+            activeDragAppleIndex = null;
+        }
+
+        /**
+         * LOGIKA VALIDASI KORESPONDENSI 1 KE 1
+         * 1 piring hanya boleh diisi maksimal 1 buah apel
+         */
+        function handleDropOnPlate(plateIndex, appleIndex, x, y) {
+            if (!filledPlates[plateIndex]) {
+                // BENAR: Piring masih kosong -> isi dengan 1 apel
+                filledPlates[plateIndex] = true;
+                usedApples[appleIndex] = true;
+                playSound('success');
+                spawnStarBurst(x, y);
+                renderGame();
+                checkWinCondition();
+            } else {
+                // SALAH / PENUH: Piring sudah memiliki 1 apel -> tolak dengan goyangan lembut
+                playSound('error');
+                const plateCard = document.getElementById(`plate-card-${plateIndex}`);
+                if (plateCard) {
+                    plateCard.classList.remove('shake-plate');
+                    void plateCard.offsetWidth; // trigger reflow animasi
+                    plateCard.classList.add('shake-plate');
+                }
+                const sourceEl = document.getElementById(`apple-source-${appleIndex}`);
+                if (sourceEl) sourceEl.style.opacity = '1';
+            }
+        }
+
+        /**
+         * EFEK VISUAL BINTANG BERTEBARAN SAAT JAWABAN BENAR
+         */
+        function spawnStarBurst(x, y) {
+            const emojis = ['⭐', '🌟', '✨', '👏'];
+            for (let i = 0; i < 10; i++) {
+                const star = document.createElement('div');
+                star.className = 'star-particle text-3xl sm:text-4xl';
+                star.innerHTML = emojis[i % emojis.length];
+                star.style.left = `${x}px`;
+                star.style.top = `${y}px`;
+                
+                const angle = (Math.PI * 2 * i) / 10;
+                const distance = 70 + Math.random() * 60;
+                star.style.setProperty('--tx', `${Math.cos(angle) * distance}px`);
+                star.style.setProperty('--ty', `${Math.sin(angle) * distance}px`);
+                
+                document.body.appendChild(star);
+                setTimeout(() => star.remove(), 900);
+            }
+        }
+
+        /**
+         * MEMPERBARUI PAPAN SKOR BINTANG DI HEADER
+         */
+        function updateScoreboard() {
+            const count = filledPlates.filter(Boolean).length;
+            const stars = document.querySelectorAll('.star-slot');
+            stars.forEach((star, idx) => {
+                if (idx < count) {
+                    star.classList.remove('opacity-30');
+                    star.classList.add('scale-110');
+                } else {
+                    star.classList.add('opacity-30');
+                    star.classList.remove('scale-110');
+                }
+            });
+        }
+
+        /**
+         * CEK APAKAH KEEMPAT PIRING SUDAH TERISI MASING-MASING 1 APEL
+         */
+        function checkWinCondition() {
+            const allFilled = filledPlates.every(Boolean);
+            if (allFilled) {
+                setTimeout(() => {
+                    playSound('win');
+                    spawnStarBurst(window.innerWidth / 2, window.innerHeight / 2);
+                    const modal = document.getElementById('win-modal');
+                    modal.classList.remove('hidden');
+                    modal.classList.add('flex');
+                }, 550);
+            }
+        }
+
+        /**
+         * MENGULANG PERMAINAN DARI AWAL
+         */
+        function resetGame() {
+            initAudio();
+            filledPlates = [false, false, false, false];
+            usedApples = [false, false, false, false];
+            const modal = document.getElementById('win-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            renderGame();
+        }
+
+        // Jalankan render pertama saat halaman dimuat
+        window.addEventListener('DOMContentLoaded', renderGame);
+    </script>
+</body>
+</html>
